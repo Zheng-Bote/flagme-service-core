@@ -1,0 +1,50 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: ["main"]
+  schedule:
+    # Weekly, to catch newly disclosed vulnerabilities (Mon 04:27 UTC)
+    - cron: "27 4 * * 1"
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust:
+    uses: Zheng-Bote/flag-me_gallery/.github/workflows/rust.yml@ci-v1
+    permissions:
+      contents: read
+
+  security:
+    uses: Zheng-Bote/flag-me_gallery/.github/workflows/security.yml@ci-v1
+    permissions:
+      contents: read
+
+  linux:
+    uses: Zheng-Bote/flag-me_gallery/.github/workflows/linux.yml@ci-v1
+    permissions:
+      contents: read
+
+  vectors:
+    name: Test vectors match the contract
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare with the tag from Cargo.toml
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$(sed -n 's/^flagme-contracts = .*tag = "\([^"]*\)".*/\1/p' Cargo.toml)"
+          [[ "$tag" == contracts-v* ]]
+          curl -fsS --retry 3 "https://raw.githubusercontent.com/Zheng-Bote/flag-me_gallery/$tag/contracts/config/vectors/v1.json" |
+            diff - tests/vectors/config-v1.json
