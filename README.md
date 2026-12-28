@@ -32,4 +32,4 @@ cargo deny --all-features check
 cargo check --target x86_64-unknown-linux-gnu
 ```
 
-`tests/vectors/config-v1.json` ist eine unveränderte Kopie aus dem Haupt-Repo, Git-Tag `contracts-v0.1.0`.
+`tests/vectors/config-v1.json` ist eine unveränderte Kopie aus dem Haupt-Repo, Git-Tag `contracts-v0.2.0`.
