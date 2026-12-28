@@ -56,20 +56,37 @@ pub async fn check(channel: Channel, name: &str) -> Status {
 mod tests {
     use super::*;
     use tokio::net::UnixListener;
+    use tokio::runtime::Runtime;
     use tokio_stream::wrappers::UnixListenerStream;
 
-    async fn serve(path: &std::path::Path) -> (HealthReporter, tokio::task::JoinHandle<()>) {
+    /// Eigene Laufzeit, damit beim Beenden auch offene Verbindungen wegfallen.
+    fn serve(path: &std::path::Path) -> (HealthReporter, Runtime) {
         let _ = std::fs::remove_file(path);
-        let listener = UnixListener::bind(path).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+        listener.set_nonblocking(true).unwrap();
         let (reporter, service) = health_reporter();
-        let task = tokio::spawn(async move {
+        let runtime = Runtime::new().unwrap();
+        runtime.spawn(async move {
+            let listener = UnixListener::from_std(listener).unwrap();
             tonic::transport::Server::builder()
                 .add_service(service)
                 .serve_with_incoming(UnixListenerStream::new(listener))
                 .await
                 .unwrap();
         });
-        (reporter, task)
+        (reporter, runtime)
+    }
+
+    async fn eventually(channel: &Channel, expected: Status) -> Status {
+        let mut last = check(channel.clone(), "db").await;
+        for _ in 0..20 {
+            if last == expected {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            last = check(channel.clone(), "db").await;
+        }
+        last
     }
 
     #[tokio::test]
@@ -79,20 +96,22 @@ mod tests {
         let channel = uds_channel(path.clone());
         assert_eq!(check(channel.clone(), "db").await, Status::Unreachable);
 
-        let (reporter, task) = serve(&path).await;
+        let (reporter, runtime) = serve(&path);
         reporter.set_service_status("db", Serving::NotServing).await;
         assert_eq!(check(channel.clone(), "db").await, Status::Unhealthy);
         reporter.set_service_status("db", Serving::Serving).await;
         assert_eq!(check(channel.clone(), "db").await, Status::Healthy);
         assert_eq!(check(channel.clone(), "x").await, Status::Unreachable);
 
-        task.abort();
-        let _ = task.await;
-        let (reporter, _task) = serve(&path).await;
+        runtime.shutdown_background();
+        assert_eq!(
+            eventually(&channel, Status::Unreachable).await,
+            Status::Unreachable
+        );
+        let (reporter, runtime) = serve(&path);
         reporter.set_service_status("db", Serving::Serving).await;
-        // Der erste Aufruf darf den Abbruch bemerken, danach muss die Verbindung stehen.
-        let _ = check(channel.clone(), "db").await;
-        assert_eq!(check(channel, "db").await, Status::Healthy);
+        assert_eq!(eventually(&channel, Status::Healthy).await, Status::Healthy);
+        runtime.shutdown_background();
     }
 
     #[tokio::test]
