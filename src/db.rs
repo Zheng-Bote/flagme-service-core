@@ -14,7 +14,8 @@ pub struct DbSettings {
     pub port: u16,
     pub database: String,
     pub user: String,
-    /// Zertifikat der ausstellenden Stelle; ohne Angabe gelten die Stellen des Systems.
+    /// Zertifikat der ausstellenden Stelle; ohne Angabe gelten die Stellen des Systems
+    /// (und `PGSSLROOTCERT`, das sqlx selbst liest).
     pub ca_file: Option<PathBuf>,
 }
 
