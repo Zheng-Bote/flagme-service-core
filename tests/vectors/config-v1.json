@@ -1,0 +1,28 @@
+{
+  "description": "Öffentlicher Testschlüssel. Nie verwenden. Erzeugt mit libsodium.",
+  "key_file": "test1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "secret_file": {
+    "format": 1,
+    "service": "iam",
+    "key_id": "test1",
+    "entries": {
+      "db_password": {
+        "nonce": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "ciphertext": "yo5lehl1zWL0659Qw7J2a2puF9qvVXWlYfZRY9BFs8+0mkPn3dGZkKjsNtM="
+      },
+      "unicode": {
+        "nonce": "AgICAgICAgICAgICAgICAgICAgICAgIC",
+        "ciphertext": "4ZPxmC37fDUJITQxzSwA0q5R5RKnjovkwxc5mw=="
+      },
+      "empty": {
+        "nonce": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD",
+        "ciphertext": "ukHBtJUHtQm5F9HZw8Kvig=="
+      }
+    }
+  },
+  "plaintext": {
+    "db_password": "correct horse battery staple",
+    "unicode": "Grüße 🗝",
+    "empty": ""
+  }
+}
