@@ -16,16 +16,19 @@ pub use tonic_health::server::{HealthReporter, health_reporter};
 /// Obergrenze einer Health-Abfrage, damit `/health` nie hängt.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Obergrenze je Aufruf, bis Deadlines aus dem Leistungsbudget kommen (AD-11).
+const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Verbindung zu einem Service; baut sich bei Bedarf auf und nach Abbruch neu auf.
 #[must_use]
 pub fn uds_channel(path: PathBuf) -> Channel {
     // Die Adresse ist nur Platzhalter, verbunden wird immer mit dem Socket.
-    Endpoint::from_static("http://uds.invalid").connect_with_connector_lazy(tower::service_fn(
-        move |_: Uri| {
+    Endpoint::from_static("http://uds.invalid")
+        .timeout(CALL_TIMEOUT)
+        .connect_with_connector_lazy(tower::service_fn(move |_: Uri| {
             let path = path.clone();
             async move { UnixStream::connect(path).await.map(TokioIo::new) }
-        },
-    ))
+        }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
