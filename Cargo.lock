@@ -360,7 +360,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 [[package]]
 name = "flagme-contracts"
 version = "0.2.0"
-source = "git+https://github.com/Zheng-Bote/flag-me_gallery?tag=contracts-v0.2.0#b018258ca19505b9ff43fd1d3051d05be4a9e98e"
+source = "git+https://github.com/Zheng-Bote/flag-me_gallery?tag=contracts-v0.2.0#85904d466c42ccbf0b89edeb185566f3e423317c"
 dependencies = [
  "prost",
  "tonic",
