@@ -1,13 +1,25 @@
 //! Zugang zu PostgreSQL, immer mit geprüftem Zertifikat und begrenzter Laufzeit.
 
+mod access;
+mod error;
+mod schema;
+
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::Deserialize;
-use sqlx::postgres::{PgConnectOptions, PgPool, PgSslMode};
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::{AssertSqlSafe, Postgres, Transaction};
 use tokio::time::{Instant, timeout_at};
 
 use crate::context;
+
+pub use access::{Access, MigrateSettings, TestSettings};
+pub use error::DbError;
+pub use schema::{check_schema, migrate, migrations_in};
+
+/// So lange wartet ein Aufruf höchstens auf eine freie Verbindung.
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Verbindungsdaten ohne Passwort. Einen Schalter für TLS gibt es bewusst nicht.
 #[derive(Debug, Clone, Deserialize)]
@@ -41,6 +53,15 @@ pub fn connect_options(settings: &DbSettings, password: &str, name: &str) -> PgC
         Some(ca) => options.ssl_root_cert(ca),
         None => options,
     }
+}
+
+/// Pool ohne sofortige Verbindung: Ein Service startet auch, wenn die Datenbank fehlt.
+#[must_use]
+pub fn pool(options: PgConnectOptions) -> PgPool {
+    PgPoolOptions::new()
+        .max_connections(5)
+        .acquire_timeout(ACQUIRE_TIMEOUT)
+        .connect_lazy_with(options)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -104,7 +125,6 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn nothing_outlives_the_call() {
-        use std::time::Duration;
         let now = Instant::now();
         let ms = |left| timeouts(now + left);
         assert_eq!(ms(Duration::from_micros(5_000_999)), Some((4950, 5000)));
@@ -121,14 +141,13 @@ mod tests {
 
     #[tokio::test]
     async fn waiting_for_a_connection_ends_with_the_call() {
-        use std::time::Duration;
         // Nimmt Verbindungen an, antwortet aber nie.
         let silent = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let options = PgConnectOptions::new_without_pgpass()
             .host("127.0.0.1")
             .port(silent.local_addr().unwrap().port())
             .username("x");
-        let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy_with(options);
+        let pool = PgPoolOptions::new().connect_lazy_with(options);
         let started = Instant::now();
         let begun = context::limit(Duration::from_millis(200), begin(&pool)).await;
         assert!(matches!(begun, Err(BeginError::Deadline)));
