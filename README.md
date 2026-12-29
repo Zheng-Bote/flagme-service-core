@@ -15,7 +15,7 @@ Gemeinsame Grundlage der FlagMe-Services:
 | `rejection` | fachliche Gründe als `google.rpc.ErrorInfo` |
 | `health` | gRPC Health abfragen und melden |
 | `logging` | JSON-Logs mit `ts`, `level`, `service`, `requestId` |
-| `db` (Feature `db`) | PostgreSQL-Verbindung, immer mit `verify-full`; Transaktion mit `statement_timeout` und `transaction_timeout` aus der Restzeit |
+| `db` (Feature `db`) | PostgreSQL-Zugang je Rolle, immer mit `verify-full`; Pool; Transaktion mit `statement_timeout` und `transaction_timeout` aus der Restzeit; Fehlerklassen; Migrationen und Prüfung der Schemaversion |
 | `settings`, `shutdown` | Einstellungsdatei, geordnetes Beenden |
 
 ## Werkzeug `flagme-config`
@@ -48,4 +48,4 @@ cargo deny --all-features check
 cargo check --target x86_64-unknown-linux-gnu
 ```
 
-`tests/vectors/config-v1.json` ist eine unveränderte Kopie aus dem Haupt-Repo, Git-Tag `contracts-v0.3.0`.
+`tests/vectors/config-v1.json` ist eine unveränderte Kopie aus dem Haupt-Repo, Git-Tag `contracts-v0.4.0`.
