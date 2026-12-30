@@ -6,7 +6,7 @@ Gemeinsame Grundlage der FlagMe-Services:
 
 | Modul | Aufgabe |
 |---|---|
-| `secrets` | verschlüsselte Geheimnisdatei lesen und schreiben (Format: `contracts/config/README.md` im Haupt-Repo) |
+| `secrets` | verschlüsselte Geheimnisdatei lesen und schreiben (Format: `contracts/config/README.md` im Haupt-Repo); einzelne Werte für die Datenbank ver- und entschlüsseln |
 | `listen` | Socket von systemd übernehmen (Linux) oder selbst binden (nur macOS) |
 | `server` | Schicht vor allen gRPC-Methoden: Aufrufer gegen `access.yaml` prüfen, Zeitlimit, Request-ID, ein Logeintrag je Aufruf |
 | `client` | Verbindung zu einem anderen Service; gibt Restzeit und Request-ID weiter |
@@ -28,6 +28,10 @@ flagme-config seal iam.key iam.secrets.json iam db_password
 
 `seal` fragt den Wert verdeckt ab. Eine vorhandene Schlüsseldatei wird nie überschrieben.
 
+## Geheime Werte in der Datenbank
+
+`Key::seal_value` und `Key::open_value` nutzen dasselbe Verfahren und dieselbe Schlüsseldatei wie die Geheimnisdatei. Die AAD ist `<schema>.<tabelle>/<id der zeile>`: Ein Wert, der in eine andere Zeile oder Tabelle kopiert wurde, lässt sich nicht öffnen. In der Zeile stehen `key_id` und ein Feld aus Nonce (24 Byte) und Chiffretext mit Tag.
+
 ## Zeit und Request-ID
 
 Beide liegen in einer `tokio::task_local`. Mit `tokio::spawn` gestartete Arbeit gehört deshalb nicht mehr zum Aufruf: Sie hat keine Request-ID, und es gilt der Standardwert von 5 Sekunden.
@@ -48,4 +52,4 @@ cargo deny --all-features check
 cargo check --target x86_64-unknown-linux-gnu
 ```
 
-`tests/vectors/config-v1.json` ist eine unveränderte Kopie aus dem Haupt-Repo, Git-Tag `contracts-v0.6.0`.
+`tests/vectors/config-v1.json` ist eine unveränderte Kopie aus dem Haupt-Repo, Git-Tag `contracts-v0.7.0`.

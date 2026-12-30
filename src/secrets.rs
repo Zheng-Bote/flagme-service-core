@@ -1,4 +1,5 @@
-//! Verschlüsselte Geheimnisdatei nach `contracts/config/README.md` (AD-26).
+//! Verschlüsselte Geheimnisse (AD-26): die Datei nach `contracts/config/README.md` und
+//! einzelne Werte in der Datenbank.
 //!
 //! Fehler nennen Datei und Eintrag, nie Schlüssel oder Klartext.
 
@@ -14,6 +15,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 const FORMAT: u32 = 1;
@@ -37,7 +39,7 @@ pub enum SecretError {
     UnsupportedFormat(u32),
     #[error("Geheimnisdatei gehört nicht zum Service {0}")]
     WrongService(String),
-    #[error("Geheimnisdatei wurde mit einem anderen Schlüssel erstellt")]
+    #[error("Geheimnis wurde mit einem anderen Schlüssel erstellt")]
     WrongKeyId,
     #[error("Name ungültig, erlaubt sind 1 bis 64 Zeichen aus a-z, 0-9, _ und -")]
     Name,
@@ -81,6 +83,23 @@ fn read_private(path: &Path) -> Result<Zeroizing<String>, SecretError> {
     let mut text = Zeroizing::new(String::new());
     file.read_to_string(&mut text).map_err(io_error(path))?;
     Ok(text)
+}
+
+/// Verschlüsselter Wert einer Datenbankzeile; beide Teile gehören in die Zeile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedValue {
+    pub key_id: String,
+    /// Nonce (24 Byte), dahinter der Chiffretext mit Tag.
+    pub ciphertext: Vec<u8>,
+}
+
+/// Tabelle samt Schema und Zeile. Der Punkt im Namen der Tabelle trennt das von der AAD
+/// der Geheimnisdatei, deren Namen keinen enthalten dürfen.
+fn row_aad(table: &str, row: Uuid) -> Result<String, SecretError> {
+    let (schema, name) = table.split_once('.').ok_or(SecretError::Name)?;
+    check_name(schema)?;
+    check_name(name)?;
+    Ok(format!("{table}/{row}"))
 }
 
 /// Schlüssel eines Service mit seiner Kennung.
@@ -135,6 +154,58 @@ impl Key {
             .map_err(io_error(path))?;
         file.write_all(line.as_bytes()).map_err(io_error(path))?;
         file.sync_all().map_err(io_error(path))
+    }
+
+    /// Verschlüsselt einen Wert für die Zeile `row` von `table` (`<schema>.<tabelle>`).
+    /// In einer anderen Zeile oder Tabelle lässt er sich nicht öffnen.
+    pub fn seal_value(
+        &self,
+        table: &str,
+        row: Uuid,
+        plain: &[u8],
+    ) -> Result<SealedValue, SecretError> {
+        let aad = row_aad(table, row)?;
+        let mut nonce = [0_u8; NONCE_LEN];
+        getrandom::fill(&mut nonce).map_err(|_| SecretError::Random)?;
+        let payload = Payload {
+            msg: plain,
+            aad: aad.as_bytes(),
+        };
+        let sealed = self
+            .cipher
+            .encrypt(&XNonce::from(nonce), payload)
+            .map_err(|_| SecretError::Encrypt)?;
+        Ok(SealedValue {
+            key_id: self.id.clone(),
+            ciphertext: [nonce.as_slice(), &sealed].concat(),
+        })
+    }
+
+    /// Gegenstück zu [`Self::seal_value`].
+    pub fn open_value(
+        &self,
+        table: &str,
+        row: Uuid,
+        sealed: &SealedValue,
+    ) -> Result<Zeroizing<Vec<u8>>, SecretError> {
+        let aad = row_aad(table, row)?;
+        if sealed.key_id != self.id {
+            return Err(SecretError::WrongKeyId);
+        }
+        let failed = || SecretError::Decrypt(table.to_owned());
+        let (nonce, msg) = sealed
+            .ciphertext
+            .split_at_checked(NONCE_LEN)
+            .ok_or_else(failed)?;
+        let nonce = XNonce::try_from(nonce).map_err(|_| failed())?;
+        let payload = Payload {
+            msg,
+            aad: aad.as_bytes(),
+        };
+        self.cipher
+            .decrypt(&nonce, payload)
+            .map(Zeroizing::new)
+            .map_err(|_| failed())
     }
 }
 
@@ -415,6 +486,70 @@ mod tests {
         }
         std::fs::set_permissions(&key, PermissionsExt::from_mode(0o400)).unwrap();
         assert!(Key::read(&key).is_ok());
+    }
+
+    const TABLE: &str = "iam.totp";
+    const ROW: Uuid = Uuid::from_u128(1);
+
+    fn key(id: &str, byte: u8) -> Key {
+        Key::parse(&format!("{id}:{}", BASE64.encode([byte; 32]))).unwrap()
+    }
+
+    #[test]
+    fn values_open_only_in_their_row() {
+        let key = key("k1", 1);
+        let sealed = key.seal_value(TABLE, ROW, b"geheim").unwrap();
+        assert_eq!(sealed.key_id, "k1");
+        assert!(!sealed.ciphertext.windows(6).any(|w| w == b"geheim"));
+        let opened = key.open_value(TABLE, ROW, &sealed).unwrap();
+        assert_eq!(opened.as_slice(), b"geheim");
+        for (table, row) in [
+            (TABLE, Uuid::from_u128(2)),
+            ("iam.passkeys", ROW),
+            ("geocoder.totp", ROW),
+        ] {
+            let foreign = key.open_value(table, row, &sealed);
+            assert!(matches!(foreign, Err(SecretError::Decrypt(_))), "{table}");
+        }
+        // Derselbe Wert sieht jedes Mal anders aus.
+        assert_ne!(key.seal_value(TABLE, ROW, b"geheim").unwrap(), sealed);
+        for table in ["totp", "iam.", ".totp", "iam.a/b", "iam.a.b"] {
+            let refused = key.seal_value(table, ROW, b"x");
+            assert!(matches!(refused, Err(SecretError::Name)), "{table}");
+        }
+    }
+
+    #[test]
+    fn values_need_their_key() {
+        let sealed = key("k1", 1).seal_value(TABLE, ROW, b"geheim").unwrap();
+        assert!(matches!(
+            key("k1", 2).open_value(TABLE, ROW, &sealed),
+            Err(SecretError::Decrypt(_))
+        ));
+        assert!(matches!(
+            key("k2", 1).open_value(TABLE, ROW, &sealed),
+            Err(SecretError::WrongKeyId)
+        ));
+    }
+
+    #[test]
+    fn changed_values_do_not_open() {
+        let key = key("k1", 1);
+        let sealed = key.seal_value(TABLE, ROW, b"geheim").unwrap();
+        for at in [0, NONCE_LEN, sealed.ciphertext.len() - 1] {
+            let mut changed = sealed.clone();
+            changed.ciphertext[at] ^= 1;
+            assert!(key.open_value(TABLE, ROW, &changed).is_err(), "{at}");
+        }
+        for len in [0, NONCE_LEN - 1, NONCE_LEN, NONCE_LEN + 15] {
+            let mut short = sealed.clone();
+            short.ciphertext.truncate(len);
+            let error = key.open_value(TABLE, ROW, &short).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "Eintrag iam.totp lässt sich nicht entschlüsseln"
+            );
+        }
     }
 
     #[test]
