@@ -10,7 +10,7 @@ Gemeinsame Grundlage der FlagMe-Services:
 | `listen` | Socket von systemd übernehmen (Linux) oder selbst binden (nur macOS) |
 | `server` | Schicht vor allen gRPC-Methoden: Aufrufer gegen `access.yaml` prüfen, Zeitlimit, Request-ID, ein Logeintrag je Aufruf |
 | `client` | Verbindung zu einem anderen Service; gibt Restzeit und Request-ID weiter |
-| `caller` | Aufrufer erkennen (Linux: `SO_PEERCRED` und `/etc/passwd`; nur macOS: genannter Name), Principal nur von der api annehmen |
+| `caller` | Aufrufer erkennen (Linux: `SO_PEERCRED` und `/etc/passwd`; nur macOS: genannter Name), Principal nur von der api annehmen, Berechtigung verlangen (AD-10) |
 | `context` | Restzeit und Request-ID des laufenden Aufrufs |
 | `rejection` | fachliche Gründe als `google.rpc.ErrorInfo` |
 | `health` | gRPC Health abfragen und melden |
@@ -48,4 +48,4 @@ cargo deny --all-features check
 cargo check --target x86_64-unknown-linux-gnu
 ```
 
-`tests/vectors/config-v1.json` ist eine unveränderte Kopie aus dem Haupt-Repo, Git-Tag `contracts-v0.4.0`.
+`tests/vectors/config-v1.json` ist eine unveränderte Kopie aus dem Haupt-Repo, Git-Tag `contracts-v0.5.0`.

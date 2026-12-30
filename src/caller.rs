@@ -4,9 +4,13 @@
 //! `flagme-<service>`. Nur unter macOS, wo alle Services denselben User haben, nennt
 //! der Aufrufer seinen Namen; dieser Ersatz fehlt in Linux-Builds vollständig.
 
-use flagme_contracts::common::v1::{Principal, principal::Kind};
+use flagme_contracts::Permission;
+use flagme_contracts::common::v1::{ErrorReason, Principal, principal::Kind};
 use http::Request;
-use tonic::{Extensions, Status};
+use tonic::{Code, Extensions, Status};
+use uuid::Uuid;
+
+use crate::rejection;
 
 /// Metadatum mit dem Namen des Aufrufers, nur im Dev-Ersatz.
 #[cfg(target_os = "macos")]
@@ -42,6 +46,43 @@ pub fn principal(extensions: &Extensions, principal: Option<Principal>) -> Resul
     principal
         .and_then(|p| p.kind)
         .ok_or_else(|| Status::invalid_argument("Principal fehlt"))
+}
+
+/// Dem Principal fehlt eine Berechtigung. Der Service hält das im Audit-Log fest, bevor
+/// er antwortet; ohne Konto gibt es dort nichts festzuhalten.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("Berechtigung {} fehlt", permission.as_str())]
+pub struct Denied {
+    /// `None` bei einem anonymen Principal oder unlesbarer Konto-ID.
+    pub account: Option<Uuid>,
+    pub permission: Permission,
+}
+
+impl From<Denied> for Status {
+    fn from(_: Denied) -> Self {
+        rejection::status(
+            Code::PermissionDenied,
+            ErrorReason::PermissionMissing,
+            "Berechtigung fehlt",
+        )
+    }
+}
+
+/// Konto-ID eines Principal, der die Berechtigung hat (AD-10). Ein unbekannter Name im
+/// Principal erlaubt nichts.
+pub fn permitted(principal: &Kind, permission: Permission) -> Result<Uuid, Denied> {
+    let Kind::User(user) = principal else {
+        return Err(Denied {
+            account: None,
+            permission,
+        });
+    };
+    let account = Uuid::parse_str(&user.user_id).ok();
+    let has = user.permissions.iter().any(|p| p == permission.as_str());
+    account.filter(|_| has).ok_or(Denied {
+        account,
+        permission,
+    })
 }
 
 /// Die Services, die überhaupt aufrufen dürfen, und woran man sie erkennt.
@@ -130,8 +171,6 @@ fn users(passwd: &str, names: &[&'static str]) -> Result<Vec<(u32, &'static str)
 mod tests {
     use super::*;
     use flagme_contracts::common::v1::{AnonymousPrincipal, UserPrincipal};
-    use tonic::Code;
-
     const PASSWD_FILE: &str = "root:x:0:0:root:/root:/bin/bash
 flagme-api:x:990:990:FlagMe api:/:/usr/sbin/nologin
 flagme-iam:x:989:989:FlagMe iam:/:/usr/sbin/nologin
@@ -160,6 +199,56 @@ xflagme-web:x:5:5::/:/bin/sh
                 Err(CallerError::User("web"))
             ));
         }
+    }
+
+    #[test]
+    fn a_permission_is_required_by_its_exact_name() {
+        let account = Uuid::from_u128(7);
+        let user = |id: &str, permissions: &[&str]| {
+            Kind::User(UserPrincipal {
+                user_id: id.into(),
+                group_ids: vec![],
+                permissions: permissions.iter().map(|&p| p.into()).collect(),
+            })
+        };
+        let id = account.to_string();
+        let wanted = Permission::UserRead;
+        let denied = |account| {
+            Err(Denied {
+                account,
+                permission: wanted,
+            })
+        };
+        let anonymous = Kind::Anonymous(AnonymousPrincipal::default());
+        for (principal, expected) in [
+            (user(&id, &["image.edit", "user.read"]), Ok(account)),
+            (user(&id, &[]), denied(Some(account))),
+            (user(&id, &["user.manage"]), denied(Some(account))),
+            // Unbekannte Namen, auch Rollen, erlauben nichts.
+            (
+                user(&id, &["admin", "*", "user", "user.read ", "USER.READ"]),
+                denied(Some(account)),
+            ),
+            (user("", &["user.read"]), denied(None)),
+            (anonymous, denied(None)),
+        ] {
+            assert_eq!(permitted(&principal, wanted), expected, "{principal:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_permission_differs_from_a_forbidden_caller() {
+        let denied = Denied {
+            account: None,
+            permission: Permission::UserRead,
+        };
+        let status = Status::from(denied);
+        assert_eq!(status.code(), Code::PermissionDenied);
+        let reason = rejection::reason(&status);
+        assert_eq!(reason, Some(ErrorReason::PermissionMissing));
+        let foreign = principal(&Extensions::new(), None).unwrap_err();
+        assert_eq!(foreign.code(), Code::PermissionDenied);
+        assert_eq!(rejection::reason(&foreign), None);
     }
 
     #[test]
